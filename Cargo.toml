@@ -1,0 +1,12 @@
+[package]
+name = "markdown-tui"
+version = "0.1.0"
+edition = "2021"
+description = "A ratatui widget for rendering Markdown in the terminal"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/YOURUSERNAME/markdown-tui"
+keywords = ["markdown", "tui", "ratatui", "terminal"]
+categories = ["command-line-interface"]
+
+[dependencies]
+ratatui = "0.29"
