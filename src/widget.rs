@@ -325,11 +325,12 @@ impl LineCollector {
             line
         };
 
-        let separator: String = col_widths
-            .iter()
-            .map(|w| format!("─{:─<w$}─┼", "", w = w))
-            .collect();
-        let separator = format!("├{}", &separator[..separator.len() - "┼".len()]);
+        let separator: String = std::iter::once("├".to_string())
+            .chain(col_widths.iter().map(|w| format!("─{:─<w$}─┼", "", w = w)))
+            .collect::<Vec<_>>()
+            .join("");
+        // trim trailing ┼
+        let separator = separator.trim_end_matches('┼').to_string();
 
         lines.push(make_row(headers, self.styles.bold));
         lines.push(vec![(separator, self.styles.rule)]);
