@@ -342,7 +342,7 @@ impl Lexer {
         }
         if self.is_at_end() || self.peek() == NEW_LINE_CHAR {
             // treat as plain text if closing back tick is not found.
-            tokens.push(self.make_token(TokenType::Text(format!("{}", code))));
+            tokens.push(self.make_token(TokenType::Text(code.to_string())));
             return;
         }
         self.advance();
@@ -473,7 +473,6 @@ impl Lexer {
         while !self.is_at_end() && self.peek() != PIPE && self.peek() != NEW_LINE_CHAR {
             delimiter.push(self.advance());
         }
-        let delimiter = delimiter.trim().to_string();
         tokens.push(self.make_token(TokenType::TableDelimiter));
     }
 }

@@ -149,25 +149,17 @@ impl Parser {
     }
 
     fn parse_table(&mut self) -> Node {
-        // parse header row
         let headers = self.parse_table_row();
-
-        // skip delimiter row
-        while !matches!(
-            self.peek(),
-            TokenType::NewLine | TokenType::BlankLine | TokenType::Eof
-        ) {
-            self.advance();
+        if matches!(self.peek(), TokenType::TablePipe) {
+            self.parse_table_row();
         }
-        self.consume_new_lines();
-
-        // parse data rows
         let mut rows = Vec::new();
         while matches!(self.peek(), TokenType::TablePipe) {
-            rows.push(self.parse_table_row());
-            self.consume_new_lines();
+            let row = self.parse_table_row();
+            if !row.is_empty() {
+                rows.push(row)
+            }
         }
-
         Node::Table(headers, rows)
     }
 
@@ -175,9 +167,18 @@ impl Parser {
         let mut cells = Vec::new();
         while matches!(self.peek(), TokenType::TablePipe) {
             self.advance(); // consume |
-            if matches!(self.peek(), TokenType::Text(_)) {
-                if let TokenType::Text(s) = self.advance() {
-                    cells.push(Node::Text(s.clone()));
+            match self.peek() {
+                TokenType::Text(_) => {
+                    if let TokenType::Text(s) = self.advance() {
+                        cells.push(Node::Text(s.clone()));
+                    }
+                }
+                TokenType::TableDelimiter => {
+                    self.advance(); // consume and skip delimiter
+                }
+                TokenType::NewLine | TokenType::BlankLine | TokenType::Eof => break,
+                _ => {
+                    self.advance(); // consume anything else to avoid looping
                 }
             }
         }
@@ -521,6 +522,17 @@ mod tests {
     // ---- table ----
 
     #[test]
+    fn test_table_with_delimiter_first_row() {
+        let node = parse("|------|------|\n| table| table|\n");
+        if let Node::Document(children) = node {
+            assert!(!children.is_empty(), "expected at least one node");
+            assert!(matches!(children[0], Node::Table(_, _)));
+        } else {
+            panic!("expected Document node");
+        }
+    }
+
+    #[test]
     fn test_table_headers() {
         let node = parse("| a | b |\n| --- | --- |\n");
         if let Node::Document(children) = node {
@@ -572,5 +584,121 @@ mod tests {
                 Node::Paragraph(vec![Node::Text("below".into())]),
             ])
         );
+    }
+    // ---- table edge cases ----
+
+    #[test]
+    fn test_table_delimiter_only_rows_not_in_output() {
+        let node = parse("| a | b |\n|---|---|\n| 1 | 2 |\n");
+        if let Node::Document(children) = node {
+            if let Node::Table(_, rows) = &children[0] {
+                // delimiter row must not appear as a data row
+                assert_eq!(rows.len(), 1);
+                return;
+            }
+        }
+        panic!("expected Table node");
+    }
+
+    #[test]
+    fn test_table_multiple_data_rows() {
+        let node = parse("| a |\n|---|\n| 1 |\n| 2 |\n| 3 |\n");
+        if let Node::Document(children) = node {
+            if let Node::Table(_, rows) = &children[0] {
+                assert_eq!(rows.len(), 3);
+                return;
+            }
+        }
+        panic!("expected Table node");
+    }
+
+    #[test]
+    fn test_table_does_not_consume_following_paragraph() {
+        let node = parse("| a |\n|---|\n| 1 |\n\nsome text\n");
+        if let Node::Document(children) = &node {
+            assert_eq!(children.len(), 2);
+            assert!(matches!(children[0], Node::Table(_, _)));
+            assert!(matches!(children[1], Node::Paragraph(_)));
+        } else {
+            panic!("expected Document with two nodes");
+        }
+    }
+
+    // ---- general edge cases ----
+
+    #[test]
+    fn test_empty_heading_content() {
+        let node = parse("#\n");
+        // no space after # so should be text, not heading
+        if let Node::Document(children) = node {
+            assert!(!matches!(children[0], Node::Heading(_, _)));
+        }
+    }
+
+    #[test]
+    fn test_multiple_blank_lines_between_paragraphs() {
+        let node = parse("first\n\n\n\nsecond");
+        if let Node::Document(children) = node {
+            let paragraphs: Vec<_> = children
+                .iter()
+                .filter(|n| matches!(n, Node::Paragraph(_)))
+                .collect();
+            assert_eq!(paragraphs.len(), 2);
+        }
+    }
+
+    #[test]
+    fn test_code_block_preserves_content() {
+        let node = parse("```\nline one\nline two\n```\n");
+        if let Node::Document(children) = node {
+            if let Node::CodeBlock { content, .. } = &children[0] {
+                assert!(content.contains("line one"));
+                assert!(content.contains("line two"));
+                return;
+            }
+        }
+        panic!("expected CodeBlock");
+    }
+
+    #[test]
+    fn test_nested_bold_in_italic() {
+        // *hello **world*** — italic containing bold
+        let node = parse("*hello **world***");
+        if let Node::Document(children) = node {
+            assert!(matches!(children[0], Node::Paragraph(_)));
+        }
+    }
+
+    #[test]
+    fn test_block_quote_multiple_lines() {
+        let node = parse("> line one\n> line two\n");
+        if let Node::Document(children) = node {
+            if let Node::BlockQuote(inner) = &children[0] {
+                assert_eq!(inner.len(), 2);
+                return;
+            }
+        }
+        panic!("expected BlockQuote with two paragraphs");
+    }
+
+    #[test]
+    fn test_list_with_inline_formatting() {
+        let node = parse("- **bold item**\n");
+        if let Node::Document(children) = node {
+            if let Node::List(_, items) = &children[0] {
+                assert!(matches!(items[0].content[0], Node::Bold(_)));
+                return;
+            }
+        }
+        panic!("expected List with bold item");
+    }
+
+    #[test]
+    fn test_horizontal_rule_does_not_consume_following_content() {
+        let node = parse("---\nsome text\n");
+        if let Node::Document(children) = node {
+            assert!(matches!(children[0], Node::HorizontalRule));
+            assert!(matches!(children[1], Node::Paragraph(_)));
+        }
     }
 }

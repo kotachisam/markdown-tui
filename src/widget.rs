@@ -318,9 +318,8 @@ impl LineCollector {
 
         let make_row = |cells: &[Node], style: Style| -> Line {
             let mut line = vec![("│".to_string(), style)];
-            for i in 0..col_count {
+            for (i, w) in col_widths.iter().enumerate().take(col_count) {
                 let text = cells.get(i).map(text_of).unwrap_or_default();
-                let w = col_widths[i];
                 line.push((format!(" {:<w$} │", text, w = w), style));
             }
             line
