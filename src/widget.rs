@@ -89,6 +89,21 @@ impl<'a> MarkdownWidget<'a> {
         self.styles = styles;
         self
     }
+
+    /// Returns the number of rendered lines this widget would produce when laid out at the given width, accounting for word wrap and block-level
+    /// formatting (headings, paragraphs, lists, blockquotes, code blocks, horizontal rules, tables, and the trailing blank line each block produces).
+    ///
+    /// Useful for sizing scrollbars without performing a render. The width passed here should match the width used at render time for the count to be accurate,
+    /// since wrapping decisions are width-dependent.
+    pub fn line_count(&self, width: u16) -> usize {
+        let mut lexer = Lexer::new(self.content.to_string());
+        let tokens = lexer.tokenize();
+        let mut parser = Parser::new(tokens);
+        let ast = parser.parse();
+
+        let collector = LineCollector::new(width, self.styles.clone());
+        collector.collect(&ast).len()
+    }
 }
 
 impl Widget for MarkdownWidget<'_> {
@@ -337,5 +352,104 @@ impl LineCollector {
         for row in rows {
             lines.push(make_row(row, self.styles.text));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_content_has_zero_lines() {
+        let widget = MarkdownWidget::new("");
+        assert_eq!(widget.line_count(80), 0);
+    }
+
+    #[test]
+    fn single_paragraph_fits_within_width() {
+        // One wrapped content line + one trailing blank line per block.
+        let widget = MarkdownWidget::new("Hello world");
+        assert_eq!(widget.line_count(80), 2);
+    }
+
+    #[test]
+    fn paragraph_wraps_when_width_is_smaller_than_content() {
+        let widget = MarkdownWidget::new("the quick brown fox jumps over");
+        assert!(widget.line_count(10) > widget.line_count(80));
+    }
+
+    #[test]
+    fn single_heading_produces_two_lines() {
+        // "# Title" wraps to one line at width 80 plus the trailing blank.
+        let widget = MarkdownWidget::new("# Title");
+        assert_eq!(widget.line_count(80), 2);
+    }
+
+    #[test]
+    fn multiple_blocks_sum_correctly() {
+        // Two paragraphs, each: 1 content + 1 blank = 4 lines total.
+        let widget = MarkdownWidget::new("First.\n\nSecond.");
+        assert_eq!(widget.line_count(80), 4);
+    }
+
+    #[test]
+    fn code_block_grows_with_more_lines() {
+        let three = MarkdownWidget::new("```\nline one\nline two\nline three\n```");
+        let five =
+            MarkdownWidget::new("```\nline one\nline two\nline three\nline four\nline five\n```");
+        assert!(five.line_count(80) > three.line_count(80));
+    }
+
+    #[test]
+    fn line_count_does_not_consume_widget() {
+        let widget = MarkdownWidget::new("Hello world");
+        let first = widget.line_count(80);
+        let second = widget.line_count(80);
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn line_count_is_independent_of_scroll() {
+        let a = MarkdownWidget::new("Hello world").scroll(0);
+        let b = MarkdownWidget::new("Hello world").scroll(100);
+        assert_eq!(a.line_count(80), b.line_count(80));
+    }
+
+    #[test]
+    fn line_count_is_independent_of_styles() {
+        // Custom styles only affect rendering colors, never wrapping decisions.
+        let custom = MarkdownStyles {
+            text: Style::default().fg(Color::Red),
+            ..MarkdownStyles::default()
+        };
+        let plain = MarkdownWidget::new("the quick brown fox").line_count(15);
+        let styled = MarkdownWidget::new("the quick brown fox")
+            .styles(custom)
+            .line_count(15);
+        assert_eq!(plain, styled);
+    }
+
+    #[test]
+    fn line_count_matches_actual_render_height() {
+        // Functional check: line_count must be at least as large as the
+        // number of non-blank rows produced by an actual render at the same
+        // width, so it can size a scrollbar without clipping content.
+        let content =
+            "# Title\n\nSome paragraph that might wrap when narrow.\n\n- item one\n- item two";
+        let width: u16 = 30;
+        let predicted = MarkdownWidget::new(content).line_count(width);
+
+        let area = Rect::new(0, 0, width, 200);
+        let mut buf = Buffer::empty(area);
+        MarkdownWidget::new(content).render(area, &mut buf);
+
+        let actual_non_blank_rows = (0..area.height)
+            .filter(|y| (0..width).any(|x| buf[(x, *y)].symbol() != " "))
+            .count();
+
+        assert!(
+            predicted >= actual_non_blank_rows,
+            "line_count {predicted} must cover at least {actual_non_blank_rows} non-blank rendered rows",
+        );
     }
 }
